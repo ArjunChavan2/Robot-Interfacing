@@ -1,0 +1,54 @@
+{
+  "initial_state": "home",
+  "states": [
+    {
+      "name": "home",
+      "target": {
+        "joint_names": ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"],
+        "positions": [0.0, 0.05, -0.15, 0.2, 0.0]
+      },
+      "epsilon": 0.1,
+      "on_arrival": "to_raise",
+      "transitions": [{"name": "to_raise", "next_state": "raise"}]
+    },
+    {
+      "name": "raise",
+      "target": {
+        "joint_names": ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"],
+        "positions": [0.0, -0.3, -0.55, 0.9, 0.0]
+      },
+      "epsilon": 0.1,
+      "on_arrival": "to_wave_left",
+      "transitions": [
+        {"name": "to_wave_left", "next_state": "wave_left"},
+        {"name": "go_home", "next_state": "home"}
+      ]
+    },
+    {
+      "name": "wave_left",
+      "target": {
+        "joint_names": ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"],
+        "positions": [-0.3, -0.3, -0.95, 1.15, -1.2]
+      },
+      "epsilon": 0.1,
+      "on_arrival": "to_wave_right",
+      "transitions": [
+        {"name": "to_wave_right", "next_state": "wave_right"},
+        {"name": "go_home", "next_state": "home"}
+      ]
+    },
+    {
+      "name": "wave_right",
+      "target": {
+        "joint_names": ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"],
+        "positions": [0.3, -0.3, -0.15, 0.55, 1.2]
+      },
+      "epsilon": 0.1,
+      "on_arrival": "to_wave_left",
+      "transitions": [
+        {"name": "to_wave_left", "next_state": "wave_left"},
+        {"name": "go_home", "next_state": "home"}
+      ]
+    }
+  ]
+}
