@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # One-shot lab setup for the RX200 machine (Linux or WSL2). Safe to re-run.
 # Usage: bash lab_setup.sh [workdir]   (default ~/autorob)
+#        DRIVER_ONLY=1 bash lab_setup.sh   (lab PC: just this repo; runtimes + panel stay on your laptop)
 set -u
 DIR="${1:-$HOME/autorob}"
 USER_GH=ArjunChavan2
-REPOS="A-Star-Path-Planning Pendularm Forward-Kinematics Inverse-Kinematics Motion-Planning Robot-Interfacing"
+REPOS="${DRIVER_ONLY:+Robot-Interfacing}"
+[ -n "$REPOS" ] || REPOS="A-Star-Path-Planning Pendularm Forward-Kinematics Inverse-Kinematics Motion-Planning Robot-Interfacing"
 ok()   { echo "  ok    $*"; }
 warn() { echo "  WARN  $*"; }
 
@@ -31,7 +33,7 @@ if [ -d Robot-Interfacing/rx200_driver ]; then
   (cd Robot-Interfacing/rx200_driver && make test 2>&1 | tail -1)
   (cd Robot-Interfacing/rx200_driver && timeout 20 make scan 2>&1 | tail -8) || warn "scan failed or timed out"
 fi
-(cd Robot-Interfacing && python3 -m unittest discover -s panel/tests 2>&1 | tail -1)
+[ -n "${DRIVER_ONLY:-}" ] || (cd Robot-Interfacing && python3 -m unittest discover -s panel/tests 2>&1 | tail -1)
 
 cat <<MSG
 

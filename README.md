@@ -64,3 +64,21 @@ git clone https://github.com/ArjunChavan2/Robot-Interfacing && bash Robot-Interf
 ```
 
 The panel (http://127.0.0.1:8810) opens in the Windows browser. If `/dev/ttyUSB0` is missing, re-run `usbipd attach`.
+
+## Keep the lab PC minimal: driver on the PC, everything else on your laptop
+
+The PC only talks to the arm. The runtimes, panel and relay run on your laptop (same Wi-Fi/hotspot as the PC).
+
+```
+# lab PC (WSL2): DRIVER_ONLY=1 bash lab_setup.sh   then, in rx200_driver/:
+python3 tools/drive.py --host <laptop IP> --port 9097 --dry-run --verbose     # later: --enable-torque
+
+# laptop, terminal 1: a runtime, e.g. cd ../Forward-Kinematics && make arm   (or Inverse-Kinematics, ...)
+# laptop, terminal 2: python3 tools/relay.py --allow <PC IP>
+# laptop, terminal 3: python3 panel/server.py     -> http://127.0.0.1:8810
+```
+
+The relay refuses every address except `--allow`, because the gateway has no login. Find the PC's IP with
+`hostname -I` in WSL2 and the laptop's with `ipconfig getifaddr en0`. Campus Wi-Fi often blocks device-to-device
+traffic; if the driver cannot connect, put both on your phone's hotspot. For P3's closed loop use `--source trajectory --enable-torque`
+(what `make arm` does).
