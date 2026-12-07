@@ -174,6 +174,8 @@ class SerialPort:
                     continue
                 raise SerialError(f"write to {self.port} failed: {exc}") from exc
             view = view[written:]
+        if MACOS:  # shortcut: the adapter buffers after os.write (tcdrain doesn't wait); a packet sent right after a broadcast write gets no reply. 5 ms fixed it in tests, 2 ms did too.
+            time.sleep(0.005)
 
     def read_until(self, deadline: float, chunk: int = 4096) -> bytes:
         """Read whatever arrives before `deadline` (a `time.monotonic()` value).
