@@ -3,6 +3,7 @@ import os
 import random
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -48,7 +49,10 @@ class MeasuredTest(unittest.TestCase):
             def latest(self, topic):
                 return {"name": ["waist", "shoulder", "elbow"], "position": ["waist", float("nan"), 0.5]}
 
-        panel = server.Panel.__new__(server.Panel)
+            def message_count(self, topic):
+                return 1
+
+        panel = make_panel()
         panel.main = type("G", (), {"get": lambda self: Fake()})()
         self.assertEqual(server.Panel.measured(panel), {"elbow": 0.5})
 
@@ -57,7 +61,10 @@ class FakeClient:
     connected = True
 
     def __init__(self, positions=None):
-        self.positions = positions
+        self.positions, self.count = positions, 1
+
+    def message_count(self, topic):
+        return self.count
 
     def latest(self, topic):
         p = self.positions
@@ -79,6 +86,7 @@ class FakeGateway:
 def make_panel(measured=None):
     p = server.Panel.__new__(server.Panel)
     p.arm, p.main, p.armed = server.Arm(), FakeGateway(measured), False
+    p.seen_count, p.seen_at = None, 0.0
     p.command, p.mirror, p.fsm_name, p.last_error = {n: 0.0 for n in server.ARM}, False, None, ""
     return p
 
@@ -125,6 +133,19 @@ class RequestAllowedTest(unittest.TestCase):
         self.assertFalse(server.request_allowed({**ok, "Content-Type": "text/plain"}, 8810))
         self.assertFalse(server.request_allowed({**ok, "Host": "evil.example:8810"}, 8810))
         self.assertFalse(server.request_allowed({"Host": "127.0.0.1:8810"}, 8810))
+
+
+class StaleTest(unittest.TestCase):
+    def test_no_new_message_for_2s_means_no_measured_pose(self):
+        p = make_panel({"waist": 0.4})
+        with mock.patch.object(server.time, "monotonic", return_value=100.0):
+            self.assertEqual(p.measured(), {"waist": 0.4})
+        with mock.patch.object(server.time, "monotonic", return_value=101.9):
+            self.assertEqual(p.measured(), {"waist": 0.4})
+        with mock.patch.object(server.time, "monotonic", return_value=102.5):
+            self.assertIsNone(p.measured())
+            p.main.client.count += 1  # a new message makes it live again
+            self.assertEqual(p.measured(), {"waist": 0.4})
 
 
 if __name__ == "__main__":

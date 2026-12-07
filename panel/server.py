@@ -33,6 +33,7 @@ URDF_PATH = os.path.join(ROOT, "rx200_driver", "urdf", "rx200.urdf")
 ARM = ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"]
 EE = "rx200/ee_gripper_link"
 MARGIN = 0.05  # rad kept inside each limit before anything is published
+STALE_S = 2.0  # /joint_states older than this is no measured pose
 PEND_MAP = {"joint1": "shoulder", "joint2": "elbow"}  # Pendularm -> RX200 (assumption: same sign and zero)
 
 
@@ -145,12 +146,18 @@ class Panel:
         self.armed, self.mirror, self.fsm_name = False, False, None
         self.command: dict[str, float] = {n: 0.0 for n in ARM}
         self.last_error = ""
+        self.seen_count, self.seen_at = None, 0.0  # /joint_states count and when it last grew
         threading.Thread(target=self._mirror_loop, daemon=True).start()
 
     def measured(self) -> dict | None:
         c = self.main.get()
         msg = c.latest("/joint_states") if c else None
         if not msg:
+            return None
+        n = c.message_count("/joint_states")
+        if n != self.seen_count:
+            self.seen_count, self.seen_at = n, time.monotonic()
+        if time.monotonic() - self.seen_at > STALE_S:  # latest() never expires, so a dead runtime would look live
             return None
         q = {}
         for n, p in zip(msg.get("name", []), msg.get("position", [])):
