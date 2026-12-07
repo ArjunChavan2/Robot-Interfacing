@@ -107,8 +107,13 @@ class Gateway:
 
     def __init__(self, port: int, subscribe: str | None = "/joint_states") -> None:
         self.port, self.sub, self.client, self.next_try, self.advertised = port, subscribe, None, 0.0, set()
+        self.lock = threading.Lock()  # HTTP handler threads and the mirror thread share this gateway
 
     def get(self) -> Rosbridge | None:
+        with self.lock:
+            return self._get()
+
+    def _get(self) -> Rosbridge | None:
         if self.client is not None and not self.client.connected:
             self.client = None
         if self.client is None and time.monotonic() >= self.next_try:
@@ -126,9 +131,10 @@ class Gateway:
         c = self.get()
         if c is None:
             return False
-        if topic not in self.advertised:
-            c.advertise(topic, msg_type)
-            self.advertised.add(topic)
+        with self.lock:
+            if topic not in self.advertised:
+                c.advertise(topic, msg_type)
+                self.advertised.add(topic)
         c.publish(topic, msg)
         return True
 
