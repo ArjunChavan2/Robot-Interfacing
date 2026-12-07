@@ -24,7 +24,8 @@ input[type=number],select{font:inherit;width:100%;padding:4px 6px;background:var
 <header><h1>RX200 Project Panel</h1>
 <span id="pMain" class="pill off">runtime :9095</span><span id="pPend" class="pill off">Pendularm :9096</span>
 <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--fg)"><input type="checkbox" id="armed"> Armed (publish to the runtime)</label>
-<button id="hold" class="danger" title="Stops the panel's motion and holds the measured pose. NOT an emergency stop: use the 12 V switch.">Hold</button></header>
+<button id="hold" class="danger" title="Stops the panel's motion and holds the measured pose. NOT an emergency stop: use the 12 V switch.">Hold</button>
+<button id="limp" class="danger" title="Disarms, stops the dance and turns ALL servo torque off so you can move the arm by hand. THE ARM FALLS: support it first. Same as tools/relax.py --yes.">Limp (arm falls)</button></header>
 <main>
 <section class="card"><div class="legend"><span><i class="sw" style="background:var(--arm)"></i>measured (driver /joint_states)</span><span><i class="sw" style="background:var(--ghost)"></i>commanded</span></div>
 <div class="views"><div><canvas id="top" width="400" height="400"></canvas><div class="cap">top view (x forward is up). click = target x,y</div></div>
@@ -56,7 +57,7 @@ function drawView(cv,name,measured,command){const g=cv.getContext('2d'),V=VIEWS[
  g.moveTo(tx-8,ty);g.lineTo(tx+8,ty);g.moveTo(tx,ty-8);g.lineTo(tx,ty+8);g.stroke();}
 function draw(){if(!S)return;drawView($('top'),'top',S.points_measured,S.points_command);drawView($('side'),'side',S.points_measured,S.points_command);}
 function clickView(cv,name){cv.addEventListener('click',(e)=>{const b=cv.getBoundingClientRect();
- Object.assign(target,VIEWS[name].from(cv,(e.clientX-b.left)/b.width*cv.width,(e.clientY-b.top)/b.height*cv.height));syncTarget();draw();});}
+ Object.assign(target,VIEWS[name].from(cv,(e.clientX-b.left)/b.width*cv.width,(e.clientY-b.top)/b.height*cv.height));syncTarget();draw();if(tab==='p4'&&$('clickgo')&&$('clickgo').checked)$('reach').click();});}
 function syncTarget(){['x','y','z'].forEach((k)=>{const el=$('t'+k);if(el)el.value=target[k].toFixed(3)});}
 const tabHTML={
 p1:()=>`<p>The MBot project runs from its own visualizer, not the arm.</p><pre>cd ~/A-Star-Path-Planning && make run\npython3 tools/visualizer/server.py</pre><p class="cap">Open that page, enter the MBot's host, port 5005, Connect, load the map, set a goal, choose a route mode.</p>`,
@@ -65,7 +66,8 @@ p2:()=>`<p>Relays Pendularm's simulated joint1/joint2 onto the arm's shoulder/el
 p3:()=>`<p>Plays one arm of a dance on the arm. The driver must be running <b>make arm</b> and the runtime must have no joint_state_publisher.</p><pre>cd ~/Forward-Kinematics && make arm\ncd rx200_driver && make dry-run   # first, always</pre>
  <label>Choreography</label><select id="fsm">${(S.choreographies||[]).map((n)=>`<option>${n}</option>`)}</select>
  <div class="row" style="margin-top:8px"><button id="fsmGo">Play</button><button id="fsmStop">Stop</button></div><div class="cap">${S.fsm?'running: '+S.fsm:'idle'}</div>`,
-p4:()=>`<p>Click either view (or type) to set the target, then Reach. IK runs in the Inverse-Kinematics runtime.</p><pre>cd ~/Inverse-Kinematics && make run\ncd rx200_driver && make dry-run   # first, always</pre>
+p4:()=>`<p>Click the <b>side view</b> (x forward, z up) to set a goal for the hand, then Reach: IK solves the joint angles and the arm moves there. Needs Armed. The top view sets x,y (the waist turns).</p><pre>cd ~/Inverse-Kinematics && GATEWAY_PORT=9098 python3 src/main.py   # the IK solver, own port</pre>
+ <label><input type="checkbox" id="clickgo"> Move as soon as I click (needs Armed)</label>
  <div class="row"><div><label>x (m)</label><input type="number" step="0.01" id="tx"></div><div><label>y</label><input type="number" step="0.01" id="ty"></div><div><label>z</label><input type="number" step="0.01" id="tz"></div></div>
  <div class="row" style="margin-top:8px"><button id="reach">Reach</button></div>
  ${ARM.slice(0,4).map((n)=>{const[l,h]=S.limits[n];return `<label>${n}</label><input type="range" id="s_${n}" min="${l}" max="${h}" step="0.01" value="${S.command[n]||0}">`}).join('')}`,
@@ -78,7 +80,7 @@ function wire(){const on=(id,fn)=>{const e=$(id);if(e)e.onclick=fn};
  on('reach',()=>{target.x=+$('tx').value;target.y=+$('ty').value;target.z=+$('tz').value;post('reach',target).then((o)=>{if(!o.error)say(o.converged?`reached within ${(o.error_m*1000).toFixed(1)} mm${o.sent?'':' — not sent: Armed is off'}`:`out of reach (${(o.error_m*1000).toFixed(0)} mm short): nothing sent`,!o.converged)})});
  if($('mirror'))$('mirror').onchange=(e)=>post('mirror',{on:e.target.checked});
  ARM.forEach((n)=>{const s=$('s_'+n);if(s)s.oninput=()=>post('pose',{[n]:+s.value})});}
-$('armed').onchange=(e)=>post('armed',{armed:e.target.checked});$('hold').onclick=()=>post('hold',{});
+$('armed').onchange=(e)=>post('armed',{armed:e.target.checked});$('hold').onclick=()=>post('hold',{});$('limp').onclick=()=>post('limp',{});
 clickView($('top'),'top');clickView($('side'),'side');
 let last='';async function poll(){try{S=await api('state');$('pMain').className='pill '+(S.main?'on':'off');$('pPend').className='pill '+(S.pend?'on':'off');
  $('armed').checked=S.armed;if(S.last_error)say(S.last_error,true);

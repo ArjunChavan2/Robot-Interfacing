@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -32,6 +33,7 @@ HOME = os.environ.get("RX200_REPOS", os.path.dirname(os.path.abspath(ROOT)))  # 
 URDF_PATH = os.path.join(ROOT, "rx200_driver", "urdf", "rx200.urdf")
 ARM = ["waist", "shoulder", "elbow", "wrist_angle", "wrist_rotate"]
 EE = "rx200/ee_gripper_link"
+IK_SEEDS = ([0.6, -0.6, 0.0, 0.0], [0.4, -0.3, 0.3, 0.0], [0.2, -0.5, 0.8, 0.0], [-0.1, -0.3, 1.5, 0.0])  # shoulder, elbow, wrist_angle, wrist_rotate
 MARGIN = 0.05  # rad kept inside each limit before anything is published
 STALE_S = 2.0  # /joint_states older than this is no measured pose
 PEND_MAP = {"joint1": "shoulder", "joint2": "elbow"}  # Pendularm -> RX200 (assumption: same sign and zero)
@@ -100,6 +102,24 @@ class Arm:
         return {n: min(self.limits[n][1] - MARGIN, max(self.limits[n][0] + MARGIN, float(v))) for n, v in q.items() if n in self.limits}
 
 
+def quintic_sample(waypoints: list[dict], t: float) -> dict[str, float]:
+    """Joint positions at time t along waypoints [{"t", "q": {joint: rad}, "v": {joint: rad/s}}]: one quintic per segment,
+    matching position and velocity (acceleration 0) at every knot, so the motion is smooth through them."""
+    t = min(max(t, waypoints[0]["t"]), waypoints[-1]["t"])
+    i = max(k for k in range(len(waypoints) - 1) if waypoints[k]["t"] <= t) if len(waypoints) > 1 else 0
+    a, b = waypoints[i], waypoints[min(i + 1, len(waypoints) - 1)]
+    T, u = b["t"] - a["t"], t - a["t"]
+    if T <= 0:
+        return dict(a["q"])
+    out = {}
+    for n, q0 in a["q"].items():
+        v0, q1, v1 = a.get("v", {}).get(n, 0.0), b["q"][n], b.get("v", {}).get(n, 0.0)
+        r0, r1 = q1 - (q0 + v0 * T), v1 - v0
+        c3, c4, c5 = (10 * r0 - 4 * r1 * T) / T**3, (-15 * r0 + 7 * r1 * T) / T**4, (6 * r0 - 3 * r1 * T) / T**5
+        out[n] = q0 + v0 * u + c3 * u**3 + c4 * u**4 + c5 * u**5
+    return out
+
+
 # ---- gateway connections ---------------------------------------------------------------------------------------
 
 class Gateway:
@@ -149,6 +169,7 @@ class Panel:
     def __init__(self) -> None:
         self.arm = Arm()
         self.main, self.pend = Gateway(9095), Gateway(int(os.environ.get("PENDULARM_PORT", "9096")))
+        self.ik = Gateway(int(os.environ.get("IK_PORT", "9098")), subscribe=None)  # Inverse-Kinematics runtime, solver only
         self.armed, self.mirror, self.fsm_name = False, False, None
         self.command: dict[str, float] = {n: 0.0 for n in ARM}
         self.last_error = ""
@@ -241,6 +262,10 @@ class Panel:
         if not path:
             raise RosbridgeError(f"no choreography {name!r}")
         doc = json.load(open(path, encoding="utf-8"))
+        if "waypoints" in doc:  # smooth (quintic) choreography played by the panel, not by the runtime's FSM
+            self.fsm_name = name
+            threading.Thread(target=self._play_smooth, args=(name, doc["waypoints"]), daemon=True).start()
+            return self.state()
         for service, args in (("/param_server/set_param", {"name": "robot_description", "value": self.arm.text}),
                               ("/fsm/update_logic", {"initial_state": doc["initial_state"], "states": doc["states"]}),
                               ("/fsm/set_running", {"running": True})):
@@ -249,6 +274,21 @@ class Panel:
                 raise RosbridgeError(f"{service}: {reply.get('status')}")
         self.fsm_name = name
         return self.state()
+
+    def _play_smooth(self, name: str, waypoints: list[dict]) -> None:
+        start = time.monotonic()
+        try:
+            while self.fsm_name == name and self.armed:
+                t = time.monotonic() - start
+                self.send(quintic_sample(waypoints, t))
+                if t >= waypoints[-1]["t"]:
+                    break
+                time.sleep(0.05)  # 20 Hz, the driver's rate
+        except Exception as exc:
+            self.last_error = f"smooth dance: {exc}"
+        finally:
+            if self.fsm_name == name:
+                self.fsm_name = None
 
     def stop_fsm(self) -> None:
         self.fsm_name = None
@@ -264,20 +304,54 @@ class Panel:
         m = self.measured()
         return self.send(m) if m else self.state()
 
+    def limp(self, joints: str = "") -> dict:
+        """Disarm, stop the dance, stop the local driver (the bus carries one talker), then switch torque off. THE ARM FALLS."""
+        self.mirror = False
+        self.stop_fsm()
+        self.armed = False
+        subprocess.run(["pkill", "-INT", "-f", "tools/drive.py"])  # driver leaves torque as it was on exit
+        for _ in range(40):  # up to 4 s for the driver to let go of the serial port
+            if subprocess.run(["pgrep", "-f", "tools/drive.py"], capture_output=True).returncode:
+                break
+            time.sleep(0.1)
+        cmd = [sys.executable, os.path.join(ROOT, "rx200_driver", "tools", "relax.py"), "--yes"] + (["--joints", joints] if joints else [])
+        for _ in range(3):
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            if not run.returncode:
+                break
+        self.last_error = "" if not run.returncode else "limp failed, use the 12 V switch: " + (run.stderr or run.stdout).strip()[-300:]
+        if not run.returncode:
+            self.last_error = "limp done: " + run.stdout.strip().splitlines()[-2] + ". Restart `make arm` to hold the arm again."
+        return self.state()
+
     def reach(self, target: list[float]) -> dict:
-        start = self.measured() or self.command
-        self.main.call("/param_server/set_param", {"name": "robot_description", "value": self.arm.text})
-        reply = self.main.call("/ik/solve_robot", {
-            "joint_state": {"name": ARM, "position": [start.get(n, 0.0) for n in ARM]}, "endeffector_frame": EE,
-            "endeffector_pose": {"position": dict(zip("xyz", target)), "orientation": {"x": 0, "y": 0, "z": 0, "w": 1}},
-            "ik_position_only": True, "method": "JacobianPseudoinverse", "step_length": 0.5, "damping": 0.05,
-            "position_tolerance": 0.005, "max_iterations": 500})
-        v = reply.get("values", {})
-        sol = v.get("configuration_solution")
-        if not sol:
-            raise RosbridgeError(reply.get("status") or "no IK solution")
-        q = dict(zip(sol["name"], sol["position"]))
-        converged, err = bool(v.get("converged")), (v.get("final_error") or {}).get("position")
+        """Solve IK for the hand position on the IK runtime (own port), then move only if it truly converged."""
+        cur = self.measured() or self.command
+        try:
+            self.ik.call("/param_server/set_param", {"name": "robot_description", "value": self.arm.text})
+        except RosbridgeError:
+            raise RosbridgeError("no IK runtime: run  cd ~/Inverse-Kinematics && GATEWAY_PORT=9098 python3 src/main.py")
+        waist = math.atan2(target[1], target[0]) if math.hypot(target[0], target[1]) > 0.02 else cur.get("waist", 0.0)
+        # from the folded pose the solver stalls at a joint limit, so also try bent seeds; keep the converged one that moves the arm least and leans back least
+        seeds = [[cur.get(n, 0.0) for n in ARM]] + [[waist, *s] for s in IK_SEEDS]
+        best = None
+        for seed in seeds:
+            reply = self.ik.call("/ik/solve_robot", {
+                "joint_state": {"name": ARM, "position": seed}, "endeffector_frame": EE,
+                "endeffector_pose": {"position": dict(zip("xyz", target)), "orientation": {"x": 0, "y": 0, "z": 0, "w": 1}},
+                "ik_position_only": True, "method": "JacobianPseudoinverse", "step_length": 0.5, "damping": 0.05,
+                "position_tolerance": 0.005, "max_iterations": 500})
+            v = reply.get("values", {})
+            sol = v.get("configuration_solution")
+            if not sol:
+                raise RosbridgeError(reply.get("status") or "no IK solution")
+            q = self.arm.clamp(dict(zip(sol["name"], sol["position"])))
+            err = (v.get("final_error") or {}).get("position")
+            travel = sum(abs(q[n] - cur.get(n, 0.0)) for n in q) + 3 * max(0.0, -q["shoulder"])  # leaning back loses balance
+            key = (not v.get("converged"), err if not v.get("converged") else travel)
+            if best is None or key < best[0]:
+                best = (key, q, bool(v.get("converged")), err)
+        _, q, converged, err = best
         if not converged:  # the closest pose to an unreachable target can be a strange one: show nothing, send nothing
             return {**self.state(), "converged": False, "error_m": err, "sent": False, "closest": q}
         return {**self.send(q), "converged": True, "error_m": err}
@@ -319,6 +393,8 @@ class Handler(BaseHTTPRequestHandler):
                 out = panel.send({k: v for k, v in body.items() if k in ARM})
             elif self.path == "/api/hold":
                 out = panel.hold()
+            elif self.path == "/api/limp":
+                out = panel.limp(str(body.get("joints", "")))
             elif self.path == "/api/fsm/start":
                 out = panel.start_fsm(str(body.get("name")))
             elif self.path == "/api/fsm/stop":

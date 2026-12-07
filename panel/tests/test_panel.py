@@ -150,3 +150,20 @@ class StaleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuinticSampleTest(unittest.TestCase):
+    W = [{"t": 0.0, "q": {"a": 0.0}, "v": {"a": 0.0}}, {"t": 1.0, "q": {"a": 1.0}, "v": {"a": 0.5}}, {"t": 3.0, "q": {"a": 0.0}, "v": {"a": 0.0}}]
+
+    def test_hits_every_knot_and_clamps_outside(self):
+        for w in self.W:
+            self.assertAlmostEqual(server.quintic_sample(self.W, w["t"])["a"], w["q"]["a"], places=9)
+        self.assertAlmostEqual(server.quintic_sample(self.W, -5)["a"], 0.0)
+        self.assertAlmostEqual(server.quintic_sample(self.W, 99)["a"], 0.0)
+
+    def test_velocity_is_continuous_through_a_knot(self):
+        e = 1e-5
+        before = (server.quintic_sample(self.W, 1 - e)["a"] - server.quintic_sample(self.W, 1 - 2 * e)["a"]) / e
+        after = (server.quintic_sample(self.W, 1 + 2 * e)["a"] - server.quintic_sample(self.W, 1 + e)["a"]) / e
+        self.assertAlmostEqual(before, 0.5, places=3)
+        self.assertAlmostEqual(after, 0.5, places=3)
