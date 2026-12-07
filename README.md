@@ -82,3 +82,10 @@ The relay refuses every address except `--allow`, because the gateway has no log
 `hostname -I` in WSL2 and the laptop's with `ipconfig getifaddr en0`. Campus Wi-Fi often blocks device-to-device
 traffic; if the driver cannot connect, put both on your phone's hotspot. For P3's closed loop use `--source trajectory --enable-torque`
 (what `make arm` does).
+
+## Running the driver on macOS (added, untested on a real U2D2)
+
+`rx200_driver/dxl/serial_port.py` now sets 1 Mbaud with the macOS `IOSSIOSPEED` ioctl and also looks for
+`/dev/cu.usbserial-*`. macOS ships the FTDI driver, so plug the U2D2 in and run `make scan` from `rx200_driver/`.
+If `scan` finds no motors, fall back to the lab PC (WSL2) and `tools/relay.py` described above. On macOS the driver
+cannot set the FTDI latency timer (a Linux sysfs knob), so closed-loop motion may be slightly less smooth.

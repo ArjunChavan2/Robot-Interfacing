@@ -10,7 +10,7 @@ REPOS="${DRIVER_ONLY:+Robot-Interfacing}"
 ok()   { echo "  ok    $*"; }
 warn() { echo "  WARN  $*"; }
 
-[ "$(uname -s)" = Linux ] || { echo "The arm driver needs Linux or WSL2 (this is $(uname -s))."; exit 1; }
+OS="$(uname -s)"  # Linux/WSL2 is the tested path; macOS uses a port added to the driver and is untested on a real U2D2
 mkdir -p "$DIR" && cd "$DIR" || exit 1
 
 echo "1. Repos in $DIR"
@@ -23,10 +23,15 @@ echo "2. Tools"
 for t in python3 make git; do command -v $t >/dev/null && ok "$t" || warn "$t missing: sudo apt install $t"; done
 
 echo "3. Arm hardware"
-ls /dev/ttyUSB* >/dev/null 2>&1 && ok "serial: $(ls /dev/ttyUSB* | tr '\n' ' ')" \
-  || warn "no /dev/ttyUSB*: plug in the U2D2 and the 12 V supply (WSL2: usbipd attach it first)"
-id -nG | grep -qw dialout && ok "in dialout group" \
-  || warn "not in dialout: sudo usermod -aG dialout \$USER, then log out and in (or: newgrp dialout)"
+if [ "$OS" = Darwin ]; then
+  ls /dev/cu.usbserial-* >/dev/null 2>&1 && ok "serial: $(ls /dev/cu.usbserial-* | tr '\n' ' ')" \
+    || warn "no /dev/cu.usbserial-*: plug in the U2D2 and the 12 V supply"
+else
+  ls /dev/ttyUSB* >/dev/null 2>&1 && ok "serial: $(ls /dev/ttyUSB* | tr '\n' ' ')" \
+    || warn "no /dev/ttyUSB*: plug in the U2D2 and the 12 V supply (WSL2: usbipd attach it first)"
+  id -nG | grep -qw dialout && ok "in dialout group" \
+    || warn "not in dialout: sudo usermod -aG dialout \$USER, then log out and in (or: newgrp dialout)"
+fi
 
 echo "4. Safe checks (the arm does not move)"
 if [ -d Robot-Interfacing/rx200_driver ]; then

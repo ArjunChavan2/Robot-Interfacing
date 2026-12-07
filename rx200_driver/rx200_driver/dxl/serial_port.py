@@ -2,15 +2,19 @@
 
 pyserial would do this too, but the whole point of this folder is that it
 clones and runs with nothing but a Python 3 standard library, exactly like
-the course's other development tools. Linux only, which is what the U2D2
-and the Interbotix stack target anyway.
+the course's other development tools. Linux, WSL2 and (added in this copy,
+untested on a real U2D2) macOS, where the FTDI chip needs a custom-baud ioctl.
 """
 
 from __future__ import annotations
 
 import errno
+import fcntl
+import glob
 import os
 import select
+import struct
+import sys
 import termios
 import time
 
@@ -23,6 +27,8 @@ DEFAULT_BAUD = 1_000_000
 # Candidate device nodes, best first. `ttyDXL` is the symlink the Interbotix
 # udev rules create; without those rules the FT232H just shows up as ttyUSB0.
 DEFAULT_PORTS = ("/dev/ttyDXL", "/dev/ttyUSB0", "/dev/ttyUSB1")
+MACOS = sys.platform == "darwin"
+IOSSIOSPEED = 0x80045402  # macOS: set any baud rate on an open tty (termios has no B1000000 there)
 
 
 class SerialError(Exception):
@@ -53,7 +59,7 @@ def find_port(explicit: str | None = None) -> str:
         if not os.path.exists(explicit):
             raise SerialError(f"{explicit} does not exist")
         return explicit
-    for candidate in DEFAULT_PORTS:
+    for candidate in DEFAULT_PORTS + tuple(sorted(glob.glob("/dev/cu.usbserial-*"))):  # the last is macOS
         if os.path.exists(candidate):
             return candidate
 
@@ -113,7 +119,7 @@ class SerialPort:
             raise
 
     def _configure(self, baud: int) -> None:
-        speed = _baud_constant(baud)
+        speed = termios.B38400 if MACOS else _baud_constant(baud)  # macOS: real rate set by ioctl below
         # [iflag, oflag, cflag, lflag, ispeed, ospeed, cc]
         cc = list(self._saved[6])
         cc[termios.VMIN] = 0
@@ -128,6 +134,8 @@ class SerialPort:
             cc,
         ]
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        if MACOS:
+            fcntl.ioctl(self.fd, IOSSIOSPEED, struct.pack("I", baud))
         termios.tcflush(self.fd, termios.TCIOFLUSH)
 
     # -- lifecycle -----------------------------------------------------
