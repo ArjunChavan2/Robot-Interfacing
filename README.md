@@ -43,3 +43,24 @@ nothing is published while disarmed; the P3 dance runs closed loop within the RX
 
 **macOS:** the driver opens the U2D2 at 1 Mbaud through `termios.B1000000`, which macOS Python does not define, so
 `make scan/arm/drive` will not run on a Mac. Use Linux (or WSL2 per the driver README); the panel itself runs anywhere.
+
+## Lab day on a Windows PC (WSL2)
+
+Needs admin rights once. In an **admin PowerShell**:
+
+```
+wsl --install -d Ubuntu          # reboot if asked, then create a Linux user
+winget install usbipd            # restart PowerShell afterwards
+usbipd list                      # find the U2D2 (FTDI, "USB Serial Converter")
+usbipd bind --busid <BUSID>      # once
+usbipd attach --wsl --busid <BUSID>   # every time you replug the arm
+```
+
+Then in the Ubuntu terminal:
+
+```
+sudo apt update && sudo apt install -y python3 make git
+git clone https://github.com/ArjunChavan2/Robot-Interfacing && bash Robot-Interfacing/lab_setup.sh
+```
+
+The panel (http://127.0.0.1:8810) opens in the Windows browser. If `/dev/ttyUSB0` is missing, re-run `usbipd attach`.
