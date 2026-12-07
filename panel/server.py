@@ -158,14 +158,15 @@ class Panel:
                 q[n] = float(p)  # a malformed message must not take the page down
         return q or None
 
-    def _running_setpoint(self) -> dict | None:
+    def _follow_choreography(self) -> None:
         """While a choreography runs it publishes /joint_trajectory itself; show that as the commanded pose."""
         c = self.main.get() if self.fsm_name else None
         msg = c.latest("/joint_trajectory") if c else None
         try:
-            return {n: float(p) for n, p in zip(msg["joint_names"], msg["points"][0]["positions"]) if n in ARM} or None
+            running = {n: float(p) for n, p in zip(msg["joint_names"], msg["points"][0]["positions"]) if n in ARM}
         except (TypeError, KeyError, IndexError, ValueError):
-            return None
+            return
+        self.command.update(self.arm.clamp(running))
 
     def send(self, q: dict) -> dict:
         """Clamp, remember as the commanded pose, and publish it only if Armed."""
@@ -193,9 +194,7 @@ class Panel:
 
     def state(self) -> dict:
         m = self.measured()
-        running = self._running_setpoint()
-        if running:
-            self.command.update(self.arm.clamp(running))
+        self._follow_choreography()
         self.pend.get()
         return {"main": self.main.client is not None, "pend": self.pend.client is not None, "armed": self.armed,
                 "mirror": self.mirror, "fsm": self.fsm_name, "limits": self.arm.limits, "last_error": self.last_error,
