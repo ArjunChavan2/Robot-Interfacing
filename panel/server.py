@@ -273,6 +273,12 @@ class Panel:
 panel: Panel | None = None
 
 
+def request_allowed(headers, port: int) -> bool:
+    """CSRF guard: a web page cannot send JSON cross-origin without a preflight, nor fake the Host (DNS rebinding)."""
+    ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    return ctype == "application/json" and headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body, ctype="application/json", code=200):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -288,8 +294,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(open(os.path.join(HERE, "index.html"), "rb").read(), "text/html")
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if not request_allowed(self.headers, PORT):
+            return self.reply({"error": "forbidden: need Content-Type application/json and a local Host"}, code=403)
         try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
             if self.path == "/api/armed":
                 out = panel.set_armed(body.get("armed"))
             elif self.path == "/api/pose":

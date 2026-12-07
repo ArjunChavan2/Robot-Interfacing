@@ -117,5 +117,15 @@ class SendTest(unittest.TestCase):
         self.assertEqual(p.command["waist"], 0.4)
 
 
+class RequestAllowedTest(unittest.TestCase):
+    def test_check(self):
+        ok = {"Content-Type": "application/json", "Host": "127.0.0.1:8810"}
+        self.assertTrue(server.request_allowed(ok, 8810))
+        self.assertTrue(server.request_allowed({**ok, "Host": "localhost:8810", "Content-Type": "application/json; charset=utf-8"}, 8810))
+        self.assertFalse(server.request_allowed({**ok, "Content-Type": "text/plain"}, 8810))
+        self.assertFalse(server.request_allowed({**ok, "Host": "evil.example:8810"}, 8810))
+        self.assertFalse(server.request_allowed({"Host": "127.0.0.1:8810"}, 8810))
+
+
 if __name__ == "__main__":
     unittest.main()
