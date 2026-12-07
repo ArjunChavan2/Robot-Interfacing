@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RX200 Project Panel</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#1b1f24;--card:#fff;--line:#d5d9df;--mute:#667;--ok:#16794a;--bad:#b3261e;--arm:#1f6feb;--ghost:#e08a00}
+@media (prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8eaed;--card:#1d2127;--line:#323842;--mute:#9aa3ad;--ok:#4cc38a;--bad:#ff6b61;--arm:#58a6ff;--ghost:#ffb347}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:16px;margin:0 auto 0 0}.pill{padding:2px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px}
+.on{color:var(--ok);border-color:var(--ok)}.off{color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,420px);gap:16px;padding:16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+canvas{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;cursor:crosshair;touch-action:none}
+.views{display:grid;grid-template-columns:1fr 1fr;gap:10px}.cap{font-size:12px;color:var(--mute);margin:2px 0 8px}
+nav{display:flex;gap:4px;margin-bottom:10px;flex-wrap:wrap}nav button{flex:1}
+button{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
+button.sel{border-color:var(--arm);color:var(--arm)}button.danger{border-color:var(--bad);color:var(--bad)}button:disabled{opacity:.5}
+label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mute)}input[type=range]{width:100%}
+input[type=number],select{font:inherit;width:100%;padding:4px 6px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.row{display:flex;gap:8px}.row>*{flex:1}pre,.msg{font-size:12px;color:var(--mute);white-space:pre-wrap;margin:8px 0 0}.err{color:var(--bad)}
+.legend span{margin-right:12px;font-size:12px}.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}
+</style></head><body>
+<header><h1>RX200 Project Panel</h1>
+<span id="pMain" class="pill off">runtime :9095</span><span id="pPend" class="pill off">Pendularm :9096</span>
+<label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--fg)"><input type="checkbox" id="armed"> Armed (publish to the runtime)</label>
+<button id="hold" class="danger" title="Stops the panel's motion and holds the measured pose. NOT an emergency stop: use the 12 V switch.">Hold</button></header>
+<main>
+<section class="card"><div class="legend"><span><i class="sw" style="background:var(--arm)"></i>measured (driver /joint_states)</span><span><i class="sw" style="background:var(--ghost)"></i>commanded</span></div>
+<div class="views"><div><canvas id="top" width="400" height="400"></canvas><div class="cap">top view (x forward is up). click = target x,y</div></div>
+<div><canvas id="side" width="400" height="400"></canvas><div class="cap">side view (x right, z up). click = target x,z</div></div></div>
+<pre id="joints"></pre></section>
+<section class="card"><nav id="tabs"></nav><div id="body"></div><div id="msg" class="msg"></div></section>
+</main>
+<script>
+const $=(id)=>document.getElementById(id);let S=null,tab='p3',target={x:0.30,y:0,z:0.25};
+const ARM=['waist','shoulder','elbow','wrist_angle','wrist_rotate'];
+const TABS={p1:'P1 A* (MBot)',p2:'P2 Pendularm',p3:'P3 Dance',p4:'P4 Reach',p5:'P5 Plan'};
+async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return r.json();}
+function say(t,bad){$('msg').textContent=t||'';$('msg').className='msg'+(bad?' err':'');}
+async function post(path,body){const o=await api(path,body);if(o.error)say(o.error,true);else say('');if(!o.error&&o.command)S={...S,...o};return o;}
+const R=0.7;
+// top view: x forward is up, y left is left. side view: x right, z up (base 15% above the bottom).
+const VIEWS={top:{to:(c,p)=>[c.width/2-p[1]*c.width/(2*R),c.height/2-p[0]*c.width/(2*R)],
+  from:(c,u,v)=>({x:-(v-c.height/2)*2*R/c.width,y:-(u-c.width/2)*2*R/c.width})},
+ side:{to:(c,p)=>[c.width/2+p[0]*c.width/(2*R),c.height*0.85-p[2]*c.width/(2*R)],
+  from:(c,u,v)=>({x:(u-c.width/2)*2*R/c.width,z:(c.height*0.85-v)*2*R/c.width})}};
+function drawView(cv,name,measured,command){const g=cv.getContext('2d'),V=VIEWS[name],css=getComputedStyle(document.documentElement);
+ g.clearRect(0,0,cv.width,cv.height);const[ox,oy]=V.to(cv,[0,0,0]);g.strokeStyle='#8886';g.lineWidth=1;
+ for(let r=0.2;r<=0.6;r+=0.2){g.beginPath();g.arc(ox,oy,r*cv.width/(2*R),0,7);g.stroke();}
+ const line=(pts,c)=>{if(!pts)return;g.strokeStyle=c;g.fillStyle=c;g.lineWidth=5;g.lineCap='round';g.beginPath();
+  pts.forEach((p,i)=>{const[x,y]=V.to(cv,p);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+  pts.forEach((p)=>{const[x,y]=V.to(cv,p);g.beginPath();g.arc(x,y,4,0,7);g.fill()})};
+ line(command,css.getPropertyValue('--ghost'));line(measured,css.getPropertyValue('--arm'));
+ const[tx,ty]=V.to(cv,[target.x,target.y,target.z]);g.strokeStyle=css.getPropertyValue('--bad');g.lineWidth=2;g.beginPath();
+ g.moveTo(tx-8,ty);g.lineTo(tx+8,ty);g.moveTo(tx,ty-8);g.lineTo(tx,ty+8);g.stroke();}
+function draw(){if(!S)return;drawView($('top'),'top',S.points_measured,S.points_command);drawView($('side'),'side',S.points_measured,S.points_command);}
+function clickView(cv,name){cv.addEventListener('click',(e)=>{const b=cv.getBoundingClientRect();
+ Object.assign(target,VIEWS[name].from(cv,(e.clientX-b.left)/b.width*cv.width,(e.clientY-b.top)/b.height*cv.height));syncTarget();draw();});}
+function syncTarget(){['x','y','z'].forEach((k)=>{const el=$('t'+k);if(el)el.value=target[k].toFixed(3)});}
+const tabHTML={
+p1:()=>`<p>The MBot project runs from its own visualizer, not the arm.</p><pre>cd ~/A-Star-Path-Planning && make run\npython3 tools/visualizer/server.py</pre><p class="cap">Open that page, enter the MBot's host, port 5005, Connect, load the map, set a goal, choose a route mode.</p>`,
+p2:()=>`<p>Relays Pendularm's simulated joint1/joint2 onto the arm's shoulder/elbow (assumes the same sign and zero).</p><pre>cd ~/Pendularm && GATEWAY_PORT=9096 make run   # the pendulum\ncd ~/Forward-Kinematics && make run             # arm side, :9095\ncd rx200_driver && make dry-run                  # then make arm</pre>
+ <label><input type="checkbox" id="mirror"> Mirror Pendularm onto the arm (needs Armed)</label>`,
+p3:()=>`<p>Plays one arm of a dance on the arm. The driver must be running <b>make arm</b> and the runtime must have no joint_state_publisher.</p><pre>cd ~/Forward-Kinematics && make arm\ncd rx200_driver && make dry-run   # first, always</pre>
+ <label>Choreography</label><select id="fsm">${(S.choreographies||[]).map((n)=>`<option>${n}</option>`)}</select>
+ <div class="row" style="margin-top:8px"><button id="fsmGo">Play</button><button id="fsmStop">Stop</button></div><div class="cap">${S.fsm?'running: '+S.fsm:'idle'}</div>`,
+p4:()=>`<p>Click either view (or type) to set the target, then Reach. IK runs in the Inverse-Kinematics runtime.</p><pre>cd ~/Inverse-Kinematics && make run\ncd rx200_driver && make dry-run   # first, always</pre>
+ <div class="row"><div><label>x (m)</label><input type="number" step="0.01" id="tx"></div><div><label>y</label><input type="number" step="0.01" id="ty"></div><div><label>z</label><input type="number" step="0.01" id="tz"></div></div>
+ <div class="row" style="margin-top:8px"><button id="reach">Reach</button></div>
+ ${ARM.slice(0,4).map((n)=>{const[l,h]=S.limits[n];return `<label>${n}</label><input type="range" id="s_${n}" min="${l}" max="${h}" step="0.01" value="${S.command[n]||0}">`}).join('')}`,
+p5:()=>`<p>Motion planning (RRT-Connect) needs your three files: <code>rrt.py</code>, <code>collision.py</code>, <code>cspace.py</code> in Motion-Planning. Until they exist there is nothing to plan with, so this tab only reports status.</p><pre>cd ~/Motion-Planning && make run</pre><p class="cap">When they are written: choose a goal pose, Plan, and the returned trajectory is played here.</p>`};
+function render(){$('tabs').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-t="${k}" class="${k===tab?'sel':''}">${v}</button>`).join('');
+ $('tabs').querySelectorAll('button').forEach((b)=>b.onclick=()=>{tab=b.dataset.t;render()});
+ $('body').innerHTML=S?tabHTML[tab]():'connecting…';wire();syncTarget();}
+function wire(){const on=(id,fn)=>{const e=$(id);if(e)e.onclick=fn};
+ on('fsmGo',()=>post('fsm/start',{name:$('fsm').value}));on('fsmStop',()=>post('fsm/stop',{}));
+ on('reach',()=>{target.x=+$('tx').value;target.y=+$('ty').value;target.z=+$('tz').value;post('reach',target).then((o)=>{if(!o.error)say(o.converged?`reached within ${(o.error_m*1000).toFixed(1)} mm${o.sent?'':' — not sent: Armed is off'}`:`out of reach (${(o.error_m*1000).toFixed(0)} mm short): nothing sent`,!o.converged)})});
+ if($('mirror'))$('mirror').onchange=(e)=>post('mirror',{on:e.target.checked});
+ ARM.forEach((n)=>{const s=$('s_'+n);if(s)s.oninput=()=>post('pose',{[n]:+s.value})});}
+$('armed').onchange=(e)=>post('armed',{armed:e.target.checked});$('hold').onclick=()=>post('hold',{});
+clickView($('top'),'top');clickView($('side'),'side');
+let last='';async function poll(){try{S=await api('state');$('pMain').className='pill '+(S.main?'on':'off');$('pPend').className='pill '+(S.pend?'on':'off');
+ $('armed').checked=S.armed;if(S.last_error)say(S.last_error,true);
+ const key=tab+JSON.stringify([S.choreographies,S.fsm]);if(key!==last&&!document.activeElement.closest('#body')){last=key;render();}
+ $('joints').textContent=ARM.map((n)=>`${n.padEnd(12)} cmd ${(S.command[n]??0).toFixed(2)}  meas ${S.measured&&S.measured[n]!=null?S.measured[n].toFixed(2):'  - '}`).join('\n');draw();}catch(e){say('panel server not reachable',true)}}
+render();poll();setInterval(poll,300);
+</script></body></html>

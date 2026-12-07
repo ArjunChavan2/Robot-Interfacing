@@ -10,4 +10,36 @@ mesh, the instructor prompt for the rosbridge and MBot Bridge extensions, and th
 |---|---|
 | `rx200_driver/` | Instructor-supplied standalone driver for a Trossen/Interbotix RX200 arm (stdlib Python, DYNAMIXEL Protocol 2.0 over a U2D2). Included unmodified. See its README. |
 | MBot Omni navigation over the MBot Bridge websocket | Built in the A* project repo (`src/mbot_bridge.py`, `launch_mbot_docker.bash`); not moved here yet |
-| RX200 rosbridge client, RX200 and MBot URDFs | Not started |
+| `panel/` | One-page control panel for running Projects 2-5 on the RX200 (see below) |
+| RX200 URDF | In the driver (`rx200_driver/urdf/rx200.urdf`), also copied into the Forward-Kinematics repo |
+| MBot Omni URDF (`robots/mbot` from `omni.glb`) | Not started |
+
+## Project panel (`panel/`)
+
+```bash
+python3 panel/server.py            # then open http://127.0.0.1:8810
+python3 -m unittest discover -s panel/tests
+```
+
+Stdlib only. It is an ordinary client of whichever project runtime is on `127.0.0.1:9095`: it draws the arm
+(blue = measured `/joint_states`, orange = commanded) and publishes `/joint_trajectory` setpoints, which the driver
+follows in `make arm`. **Nothing is published unless Armed is on, and it starts off.** Armed gates the panel only; the
+driver's `--enable-torque` is the real gate to the servos and the 12 V switch is the only emergency stop (Hold just
+stops the panel and asks the arm to stay at its measured pose).
+
+| Tab | Start these first | What it does |
+|---|---|---|
+| P1 A* | `~/A-Star-Path-Planning`: `make run` and `tools/visualizer/server.py` | Pointer only: the MBot has its own visualizer |
+| P2 Pendularm | `GATEWAY_PORT=9096 make run` in Pendularm; a runtime on :9095 | Relays joint1/joint2 onto shoulder/elbow (assumes same sign and zero) |
+| P3 Dance | `make arm` in Forward-Kinematics (FSM, no joint_state_publisher) | Plays `rx200_*.json` choreographies, one arm of a dual-arm dance |
+| P4 Reach | `make run` in Inverse-Kinematics | Click a point in the top or side view, IK solves it, the arm reaches. An unreachable target sends nothing |
+| P5 Plan | `make run` in Motion-Planning | Placeholder until `rrt.py`, `collision.py`, `cspace.py` are written |
+
+Then `make dry-run` in `rx200_driver/` (always first), and `make arm` there when it looks right.
+
+**Tested in simulation only** (real runtimes plus an emulated driver, no hardware): FK matches Project 3's FK to 1e-9;
+nothing is published while disarmed; the P3 dance runs closed loop within the RX200's limits; the P4 reach lands within
+4 mm; the P2 relay publishes shoulder/elbow. **Not tested:** anything on the physical arm.
+
+**macOS:** the driver opens the U2D2 at 1 Mbaud through `termios.B1000000`, which macOS Python does not define, so
+`make scan/arm/drive` will not run on a Mac. Use Linux (or WSL2 per the driver README); the panel itself runs anywhere.
