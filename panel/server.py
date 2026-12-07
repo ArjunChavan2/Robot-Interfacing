@@ -170,7 +170,8 @@ class Panel:
 
     def send(self, q: dict) -> dict:
         """Clamp, remember as the commanded pose, and publish it only if Armed."""
-        q = self.arm.clamp({**self.command, **q})
+        # unnamed joints keep where the arm really is, not a stale/zero command
+        q = self.arm.clamp({**self.command, **(self.measured() or {}), **q})
         self.command.update(q)
         sent = False
         if self.armed:
@@ -203,6 +204,9 @@ class Panel:
 
     def set_armed(self, on: bool) -> dict:
         self.armed = bool(on)
+        m = self.measured() if self.armed else None
+        if m:  # start from where the arm is, so the first command cannot jump to zeros
+            self.command.update(self.arm.clamp(m))
         if not self.armed:
             self.mirror = False
             self.stop_fsm()

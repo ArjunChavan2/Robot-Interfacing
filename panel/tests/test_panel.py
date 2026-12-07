@@ -40,10 +40,6 @@ class ArmTest(unittest.TestCase):
             self.assertTrue(all(abs(a - b) < 1e-9 for a, b in zip(expect, got)), (expect, got))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MeasuredTest(unittest.TestCase):
     def test_malformed_joint_states_are_ignored(self):
         class Fake:
@@ -55,3 +51,71 @@ class MeasuredTest(unittest.TestCase):
         panel = server.Panel.__new__(server.Panel)
         panel.main = type("G", (), {"get": lambda self: Fake()})()
         self.assertEqual(server.Panel.measured(panel), {"elbow": 0.5})
+
+
+class FakeClient:
+    connected = True
+
+    def __init__(self, positions=None):
+        self.positions = positions
+
+    def latest(self, topic):
+        p = self.positions
+        return {"name": list(p), "position": list(p.values())} if p else None
+
+
+class FakeGateway:
+    def __init__(self, positions=None):
+        self.client, self.published = FakeClient(positions), []
+
+    def get(self):
+        return self.client
+
+    def publish(self, topic, msg_type, msg):
+        self.published.append(msg)
+        return True
+
+
+def make_panel(measured=None):
+    p = server.Panel.__new__(server.Panel)
+    p.arm, p.main, p.armed = server.Arm(), FakeGateway(measured), False
+    p.command, p.mirror, p.fsm_name, p.last_error = {n: 0.0 for n in server.ARM}, False, None, ""
+    return p
+
+
+class SendTest(unittest.TestCase):
+    def test_disarmed_publishes_nothing_but_updates_command(self):
+        p = make_panel()
+        out = p.send({"shoulder": 0.3})
+        self.assertEqual(p.main.published, [])
+        self.assertFalse(out["sent"])
+        self.assertEqual(p.command["shoulder"], 0.3)
+
+    def test_armed_publishes_one_clamped_trajectory(self):
+        p = make_panel()
+        p.armed = True
+        p.send({"shoulder": 99.0, "elbow": -99.0, "waist": 99.0})
+        self.assertEqual(len(p.main.published), 1)
+        msg = p.main.published[0]
+        self.assertEqual(msg["joint_names"], server.ARM)
+        for n, v in zip(server.ARM, msg["points"][0]["positions"]):
+            lo, hi = p.arm.limits[n]
+            self.assertTrue(lo < v < hi, (n, v))
+
+    def test_unnamed_joints_come_from_measured_pose(self):
+        p = make_panel({"waist": 0.4, "wrist_angle": -0.2})
+        p.armed = True
+        p.send({"shoulder": 0.3})
+        pos = dict(zip(server.ARM, p.main.published[0]["points"][0]["positions"]))
+        self.assertEqual((pos["waist"], pos["wrist_angle"], pos["shoulder"], pos["elbow"]), (0.4, -0.2, 0.3, 0.0))
+
+    def test_arming_seeds_command_from_measured(self):
+        p = make_panel({"waist": 0.4})
+        p.stop_fsm = lambda: None
+        p.state = lambda: {}
+        p.set_armed(True)
+        self.assertEqual(p.command["waist"], 0.4)
+
+
+if __name__ == "__main__":
+    unittest.main()
